@@ -5,6 +5,10 @@ on:
     - cron: "16 * * * *"
   workflow_dispatch:
 
+permissions:
+  actions: write
+  contents: read
+
 jobs:
   run-scheduler:
     runs-on: ubuntu-latest
@@ -28,3 +32,15 @@ jobs:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
         run: |
           python scheduler.py 100
+
+      # GitHub disables scheduled workflows after 60 days without repo activity.
+      # Re-enabling the workflow on each run resets that timer.
+      - name: Keep scheduled workflow enabled
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/scheduler.yml/enable"
