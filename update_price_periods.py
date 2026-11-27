@@ -264,6 +264,54 @@ def rename_open_rows_fbo(cur, site_no, old_fbo_name, new_fbo_name):
     )
 
 
+def pop_unusable_prices(scraped: dict):
+    """
+    Remove $0.00 (or negative) listings from the scraped result and return their
+    (fbo_name, fuel_type, service_type) keys. Such a value is never stored, and
+    the previously stored price for that key is kept.
+    """
+    skipped = set()
+    providers = []
+
+    for provider in scraped.get("providers", []):
+        prices = provider.get("prices") or {}
+        usable = {}
+
+        for price_key, price_str in prices.items():
+            if price_str not in (None, "", "-", "--", "---") and Decimal(price_str) <= 0:
+                fuel_type, service_type = split_price_key(price_key)
+                skipped.add((provider["fbo_name"], fuel_type, service_type))
+                continue
+            usable[price_key] = price_str
+
+        if prices and not usable:
+            continue
+
+        provider["prices"] = usable
+        providers.append(provider)
+
+    scraped["providers"] = providers
+    return skipped
+
+
+def keep_previous_prices(scraped_prices: dict, existing_open_rows: dict, skipped: set):
+    """
+    For every skipped key that already has an open row, carry the stored price
+    forward so the row is treated as unchanged (not closed, nothing inserted).
+    """
+    for key in skipped:
+        row = existing_open_rows.get(key)
+        if row is None or key in scraped_prices:
+            continue
+
+        scraped_prices[key] = {
+            "fbo_phone": row["fbo_phone"],
+            "price": row["price"],
+            "reported_date": row["reported_date"],
+            "guaranteed": row["guaranteed"],
+        }
+
+
 def normalize_scraped_prices(scraped: dict):
     """
     Convert scraper JSON into:
@@ -497,6 +545,7 @@ def process_airport(requested_airport_code: str):
             )
 
             scraped = run_scraper(canonical_airport_code)
+            skipped_keys = pop_unusable_prices(scraped)
             scraped_prices = normalize_scraped_prices(scraped)
 
             sync_open_rows_airport_code(cur, site_no, canonical_airport_code)
@@ -543,6 +592,8 @@ def process_airport(requested_airport_code: str):
                 existing_open_rows,
                 scraped_prices,
             )
+
+            keep_previous_prices(scraped_prices, existing_open_rows, skipped_keys)
 
             existing_price_map = {
                 key: row["price"] for key, row in existing_open_rows.items()

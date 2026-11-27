@@ -165,11 +165,9 @@ def parse_price(text: str) -> Optional[float]:
     if text in {"", "-", "--", "---"}:
         return None
     try:
-        value = float(text)
+        return float(text)
     except ValueError:
         return None
-    # A $0.00 (or negative) listing is not a real price, so it is treated as "no price" and never stored.
-    return value if round(value, 2) > 0 else None
 
 
 def format_price(value: Optional[float]) -> Optional[str]:
